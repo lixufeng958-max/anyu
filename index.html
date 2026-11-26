@@ -43,6 +43,7 @@ textarea{min-height:110px;resize:vertical;line-height:1.55}
 .styles button i{font-style:normal;color:var(--muted);margin-left:4px;font-size:12px}
 .styles button.on{border-color:var(--brass);color:var(--brass);box-shadow:0 0 0 1px var(--brass) inset}
 .out{word-break:break-all;white-space:pre-wrap;background:#15171B;border:1px dashed var(--brass);border-radius:8px;padding:12px;font-size:17px;line-height:1.6;min-height:60px;user-select:all;-webkit-user-select:all}
+.out.mor{font-size:21px;font-weight:700;letter-spacing:.1em;line-height:1.6;word-spacing:.3em;word-break:normal;overflow-wrap:normal}
 .plain{white-space:pre-wrap;word-break:break-word;background:#15171B;border:1px solid var(--good);border-radius:8px;padding:12px;font-size:17px;min-height:50px;user-select:text;-webkit-user-select:text}
 .msg{font-size:14px;margin-top:8px;min-height:20px}.msg.bad{color:var(--bad)}.msg.good{color:var(--good)}
 .note{font-size:13px;color:var(--muted);margin:6px 0 0}
@@ -109,7 +110,7 @@ details p{margin:6px 0}
 
 <script>
 "use strict";
-const VERSION = "密语 v5";
+const VERSION = "密语 v6";
 document.getElementById("ver").textContent = VERSION;
 const $ = s => document.querySelector(s);
 
@@ -121,12 +122,19 @@ const STYLES = [
   { id: "gua", name: "卦象", eg: "䷀䷁䷂", chars: range(0x4DC0, 64) },                       // 六十四卦
   { id: "abc", name: "字母数字", eg: "aZ3k", chars: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"] },
   // 电报：像旧时电报那样全是数字，四个一组、五组一行。每个字节写成三位数 = 字节 + 256×(随机 0–3)，解的时候除以 256 取余，所以同一字节每次写出来的数字都不一样
-  { id: "tel", name: "电报", eg: "6201 0948", tel: true, chars: [] }
+  { id: "tel", name: "数字", eg: "6201 0948", tel: true, chars: [] },
+  // 摩斯电报：先把字节按 5 位一组写成 32 个字母（A–Z、2–7），再把每个字母换成摩斯电码的点和划，字母之间空一格
+  { id: "mor", name: "电报", eg: "·–·· –··", morse: true, chars: [] }
 ];
+const B32 = { bits: 5, chars: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"] }; B32.map = new Map(B32.chars.map((c, i) => [c, i]));
+const MORSE = { A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....", I: "..", J: ".---", K: "-.-", L: ".-..", M: "--", N: "-.", O: "---", P: ".--.", Q: "--.-", R: ".-.", S: "...", T: "-", U: "..-", V: "...-", W: ".--", X: "-..-", Y: "-.--", Z: "--..", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--..." };
+const UNMORSE = Object.fromEntries(Object.entries(MORSE).map(([k, v]) => [v, k]));
+const pretty = m => m.replace(/\./g, "·").replace(/-/g, "–");
 const TEL = STYLES.find(S => S.tel);
-for (const S of STYLES) if (!S.tel) { S.bits = Math.log2(S.chars.length); S.map = new Map(S.chars.map((c, i) => [c, i])); }
+for (const S of STYLES) if (!S.tel && !S.morse) { S.bits = Math.log2(S.chars.length); S.map = new Map(S.chars.map((c, i) => [c, i])); }
 
 function toText(bytes, S) { // 字节 → 字符：按位切片
+  if (S.morse) { const L = [...toText(bytes, B32)].map(c => pretty(MORSE[c])); return L.map((m, i) => m + (i === L.length - 1 ? "" : i % 6 === 5 ? "\n" : " ")).join(""); }
   if (S.tel) {
     const r = crypto.getRandomValues(new Uint8Array(bytes.length));
     let d = ""; bytes.forEach((b, i) => { const k = r[i] & 3, v = b + 256 * (b + 768 < 1000 ? k : k % 3); d += String(v).padStart(3, "0"); });
@@ -144,10 +152,16 @@ function fromText(chars, S) { // 字符 → 字节
   return new Uint8Array(out);
 }
 function detect(str) { // 看哪张字表认识的字最多
+  // 摩斯：只有点、划（各种写法都认）和空白 → 按空白切开，一段一个字母
+  const flat = str.replace(/[\s\/|]+/g, " ").trim();
+  if (/^[.\-·•∙–—−_ ]+$/.test(flat) && flat.replace(/ /g, "").length >= 60) {
+    const letters = flat.split(" ").map(t => UNMORSE[t.replace(/[·•∙]/g, ".").replace(/[–—−_]/g, "-")]);
+    return { S: B32, chars: letters.includes(undefined) ? [] : letters };
+  }
   const cs = [...str], digits = cs.filter(c => c >= "0" && c <= "9");
   if (digits.length >= 60 && digits.length === cs.filter(c => !/\s/.test(c)).length) return { S: TEL, chars: digits }; // 只有数字 → 电报
   let best = null, bc = 0;
-  for (const S of STYLES) { if (S.tel) continue; const k = cs.filter(c => S.map.has(c)).length; if (k > bc) { bc = k; best = S; } }
+  for (const S of STYLES) { if (S.tel || S.morse) continue; const k = cs.filter(c => S.map.has(c)).length; if (k > bc) { bc = k; best = S; } }
   return best ? { S: best, chars: cs.filter(c => best.map.has(c)) } : null;
 }
 
@@ -172,6 +186,7 @@ async function unseal(bytes, pw) {
 /* ---------- 界面 ---------- */
 let style = "sym"; try { style = localStorage.getItem("mima.style") || style; } catch {}
 function drawStyles() {
+  $("#eOut").classList.toggle("mor", style === "mor");
   $("#styles").innerHTML = STYLES.map(S => `<button data-s="${S.id}" class="${S.id === style ? "on" : ""}">${S.name}<i>${S.eg}</i></button>`).join("");
 }
 drawStyles();
