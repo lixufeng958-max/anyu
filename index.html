@@ -109,7 +109,7 @@ details p{margin:6px 0}
 
 <script>
 "use strict";
-const VERSION = "密语 v4";
+const VERSION = "密语 v5";
 document.getElementById("ver").textContent = VERSION;
 const $ = s => document.querySelector(s);
 
@@ -119,24 +119,35 @@ const STYLES = [
   { id: "sym", name: "符号", eg: "∀∂∑≈", chars: range(0x2200, 256) },                       // 数学符号区，256 个
   { id: "han", name: "汉字", eg: "丁七丈", chars: range(0x4E00, 256) },                     // 常见汉字区，256 个
   { id: "gua", name: "卦象", eg: "䷀䷁䷂", chars: range(0x4DC0, 64) },                       // 六十四卦
-  { id: "abc", name: "字母数字", eg: "aZ3k", chars: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"] }
+  { id: "abc", name: "字母数字", eg: "aZ3k", chars: [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"] },
+  // 电报：像旧时电报那样全是数字，四个一组、五组一行。每个字节写成三位数 = 字节 + 256×(随机 0–3)，解的时候除以 256 取余，所以同一字节每次写出来的数字都不一样
+  { id: "tel", name: "电报", eg: "6201 0948", tel: true, chars: [] }
 ];
-for (const S of STYLES) { S.bits = Math.log2(S.chars.length); S.map = new Map(S.chars.map((c, i) => [c, i])); }
+const TEL = STYLES.find(S => S.tel);
+for (const S of STYLES) if (!S.tel) { S.bits = Math.log2(S.chars.length); S.map = new Map(S.chars.map((c, i) => [c, i])); }
 
 function toText(bytes, S) { // 字节 → 字符：按位切片
+  if (S.tel) {
+    const r = crypto.getRandomValues(new Uint8Array(bytes.length));
+    let d = ""; bytes.forEach((b, i) => { const k = r[i] & 3, v = b + 256 * (b + 768 < 1000 ? k : k % 3); d += String(v).padStart(3, "0"); });
+    const g = d.match(/.{1,4}/g); let out = ""; g.forEach((x, i) => { out += x + (i === g.length - 1 ? "" : (i % 5 === 4 ? "\n" : " ")); }); return out;
+  }
   let out = "", acc = 0, n = 0;
   for (const b of bytes) { acc = (acc << 8) | b; n += 8; while (n >= S.bits) { n -= S.bits; out += S.chars[(acc >> n) & (S.chars.length - 1)]; } acc &= (1 << n) - 1; }
   if (n) out += S.chars[(acc << (S.bits - n)) & (S.chars.length - 1)];
   return out;
 }
 function fromText(chars, S) { // 字符 → 字节
+  if (S.tel) { const out = []; for (let i = 0; i + 3 <= chars.length; i += 3) out.push(+chars.slice(i, i + 3).join("") % 256); return new Uint8Array(out); }
   const out = []; let acc = 0, n = 0;
   for (const c of chars) { acc = (acc << S.bits) | S.map.get(c); n += S.bits; if (n >= 8) { n -= 8; out.push((acc >> n) & 255); } acc &= (1 << n) - 1; }
   return new Uint8Array(out);
 }
 function detect(str) { // 看哪张字表认识的字最多
-  const cs = [...str]; let best = null, bc = 0;
-  for (const S of STYLES) { const k = cs.filter(c => S.map.has(c)).length; if (k > bc) { bc = k; best = S; } }
+  const cs = [...str], digits = cs.filter(c => c >= "0" && c <= "9");
+  if (digits.length >= 60 && digits.length === cs.filter(c => !/\s/.test(c)).length) return { S: TEL, chars: digits }; // 只有数字 → 电报
+  let best = null, bc = 0;
+  for (const S of STYLES) { if (S.tel) continue; const k = cs.filter(c => S.map.has(c)).length; if (k > bc) { bc = k; best = S; } }
   return best ? { S: best, chars: cs.filter(c => best.map.has(c)) } : null;
 }
 
